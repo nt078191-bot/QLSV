@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Quản lý sinh viên</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='bai1.css') }}" />
+  </head>
+  <body>
+    <div class="container">
+      <h1>Quản lý sinh viên</h1>
+      <p class="subtitle">Theo dõi thông tin và điểm danh sinh viên. Mỗi sinh viên chỉ được điểm danh một lần mỗi ngày và tối đa 2 buổi vắng.</p>
+
+      <section class="card">
+        <h2>Thêm sinh viên</h2>
+        <form id="student-form">
+          <div class="form-grid">
+            <input type="text" name="student_code" placeholder="Mã sinh viên" required />
+            <input type="text" name="full_name" placeholder="Họ tên" required />
+          </div>
+          <div class="form-grid">
+            <input type="email" name="email" placeholder="Email" required />
+            <input type="text" name="phone" placeholder="Số điện thoại" />
+          </div>
+          <div class="form-grid">
+            <input type="text" name="class_name" placeholder="Lớp" required />
+            <input type="text" name="major" placeholder="Ngành" required />
+          </div>
+          <div class="form-grid">
+            <input type="date" name="birth_date" />
+            <select name="gender">
+              <option value="">Giới tính</option>
+              <option value="Nam">Nam</option>
+              <option value="Nữ">Nữ</option>
+              <option value="Khác">Khác</option>
+            </select>
+          </div>
+          <input type="text" name="address" placeholder="Địa chỉ" />
+          <button type="submit">Thêm sinh viên</button>
+        </form>
+        <div id="student-message" class="message"></div>
+      </section>
+
+      <section class="card">
+        <h2>Điểm danh</h2>
+        <form id="attendance-form">
+          <select id="student-select" name="student_id" required>
+            <option value="">-- Chọn sinh viên --</option>
+          </select>
+          <input type="date" name="attendance_date" required />
+          <select name="status" required>
+            <option value="present">Có mặt</option>
+            <option value="absent">Vắng</option>
+          </select>
+          <button type="submit" class="secondary">Lưu điểm danh</button>
+        </form>
+        <div id="attendance-message" class="message"></div>
+      </section>
+
+      <section class="card table-card">
+        <h2>Danh sách sinh viên</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Mã SV</th>
+              <th>Họ tên</th>
+              <th>Lớp</th>
+              <th>Số buổi vắng</th>
+              <th>Trạng thái</th>
+              <th>Xóa</th>
+            </tr>
+          </thead>
+          <tbody id="student-table-body"></tbody>
+        </table>
+      </section>
+    </div>
+
+    <script>
+      const studentTableBody = document.getElementById('student-table-body');
+      const studentSelect = document.getElementById('student-select');
+      const studentForm = document.getElementById('student-form');
+      const attendanceForm = document.getElementById('attendance-form');
+      const studentMessage = document.getElementById('student-message');
+      const attendanceMessage = document.getElementById('attendance-message');
+
+      function setMessage(el, text, type) {
+        el.textContent = text;
+        el.className = 'message ' + type;
+      }
+
+      function renderStudents(students) {
+        studentTableBody.innerHTML = '';
+
+        if (!students.length) {
+          const row = document.createElement('tr');
+          const cell = document.createElement('td');
+          cell.colSpan = 6;
+          cell.textContent = 'Chưa có sinh viên.';
+          row.appendChild(cell);
+          studentTableBody.appendChild(row);
+          return;
+        }
+
+        students.forEach((student) => {
+          const row = document.createElement('tr');
+          const absentCount = Number(student.absent_count) || 0;
+          const statusText = absentCount >= 2
+            ? 'Đạt giới hạn 2 buổi'
+            : absentCount >= 1
+              ? 'Cảnh báo'
+              : 'Bình thường';
+          [student.student_code, student.full_name, student.class_name, absentCount, statusText]
+            .forEach((value) => {
+              const cell = document.createElement('td');
+              cell.textContent = value;
+              row.appendChild(cell);
+            });
+
+          const actionCell = document.createElement('td');
+          const deleteButton = document.createElement('button');
+          deleteButton.className = 'danger';
+          deleteButton.type = 'button';
+          deleteButton.dataset.id = student.id;
+          deleteButton.textContent = 'Xóa';
+          actionCell.appendChild(deleteButton);
+          row.appendChild(actionCell);
+          studentTableBody.appendChild(row);
+        });
+
+        studentTableBody.querySelectorAll('[data-id]').forEach((button) => {
+          button.addEventListener('click', async () => {
+            const id = Number(button.dataset.id);
+            const res = await fetch(`/api/students/${id}`, { method: 'DELETE' });
+            const data = await res.json();
+            if (!res.ok) {
+              setMessage(studentMessage, data.error || 'Xóa sinh viên thất bại.', 'error');
+              return;
+            }
+            setMessage(studentMessage, data.message, 'success');
+            loadStudents();
+          });
+        });
+      }
+
+      function populateStudentSelect(students) {
+        studentSelect.innerHTML = '<option value="">-- Chọn sinh viên --</option>';
+        students.forEach((student) => {
+          const option = document.createElement('option');
+          option.value = student.id;
+          option.textContent = `${student.student_code} - ${student.full_name}`;
+          studentSelect.appendChild(option);
+        });
+      }
+
+      async function loadStudents() {
+        const res = await fetch('/api/students');
+        const data = await res.json();
+        if (!res.ok) {
+          setMessage(studentMessage, data.error || 'Không tải được danh sách sinh viên.', 'error');
+          return;
+        }
+        renderStudents(data.students || []);
+        populateStudentSelect(data.students || []);
+      }
+
+      studentForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const formData = new FormData(studentForm);
+        const payload = Object.fromEntries(formData.entries());
+
+        const res = await fetch('/api/students', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          setMessage(studentMessage, data.error || 'Thêm sinh viên thất bại.', 'error');
+          return;
+        }
+
+        setMessage(studentMessage, data.message, 'success');
+        studentForm.reset();
+        loadStudents();
+      });
+
+      attendanceForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const formData = new FormData(attendanceForm);
+        const payload = Object.fromEntries(formData.entries());
+
+        const res = await fetch('/api/attendance', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            student_id: Number(payload.student_id),
+            attendance_date: payload.attendance_date,
+            status: payload.status
+          })
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          setMessage(attendanceMessage, data.error || 'Điểm danh thất bại.', 'error');
+          return;
+        }
+
+        setMessage(attendanceMessage, data.message, 'success');
+        attendanceForm.reset();
+        document.querySelector('input[name="attendance_date"]').valueAsDate = new Date();
+        loadStudents();
+      });
+
+      document.querySelector('input[name="attendance_date"]').valueAsDate = new Date();
+      loadStudents();
+    </script>
+  </body>
+</html>
