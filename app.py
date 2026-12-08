@@ -84,6 +84,7 @@ def init_db() -> None:
                 session_id INTEGER NOT NULL,
                 student_id INTEGER NOT NULL,
                 status TEXT NOT NULL CHECK(status IN ('present', 'absent')),
+                source TEXT NOT NULL DEFAULT 'manual',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 UNIQUE(session_id, student_id),
                 FOREIGN KEY(session_id) REFERENCES class_sessions(id) ON DELETE CASCADE,
@@ -91,6 +92,15 @@ def init_db() -> None:
             )
             """
         )
+        attendance_columns = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(session_attendance)")
+        }
+        if "source" not in attendance_columns:
+            conn.execute(
+                "ALTER TABLE session_attendance "
+                "ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'"
+            )
 
         if conn.execute("SELECT COUNT(*) FROM students").fetchone()[0] == 0:
             conn.executemany(
@@ -309,11 +319,30 @@ def get_class_session_by_token(token: str) -> dict[str, object] | None:
     return dict(row) if row else None
 
 
+def get_student_by_code(student_code: str) -> dict[str, object] | None:
+    normalized_code = student_code.strip()
+    if not normalized_code:
+        return None
+
+    with get_db_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT id, student_code, full_name
+            FROM students
+            WHERE student_code = ? COLLATE NOCASE
+            """,
+            (normalized_code,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
 def record_session_attendance(
-    student_id: int, session_id: int, status: str
+    student_id: int, session_id: int, status: str, source: str = "manual"
 ) -> None:
     if status not in {"present", "absent"}:
         raise ValueError("Trạng thái điểm danh không hợp lệ.")
+    if source not in {"manual", "qr"}:
+        raise ValueError("Nguồn điểm danh không hợp lệ.")
 
     with get_db_connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -351,10 +380,10 @@ def record_session_attendance(
 
         conn.execute(
             """
-            INSERT INTO session_attendance (session_id, student_id, status)
-            VALUES (?, ?, ?)
+            INSERT INTO session_attendance (session_id, student_id, status, source)
+            VALUES (?, ?, ?, ?)
             """,
-            (session_id, student_id, status),
+            (session_id, student_id, status, source),
         )
 
 
@@ -370,13 +399,45 @@ def list_session_attendance(session_id: int) -> list[dict[str, object]]:
     with get_db_connection() as conn:
         rows = conn.execute(
             """
-            SELECT s.student_code, s.full_name, sa.status, sa.created_at
+            SELECT s.id AS student_id, s.student_code, s.full_name,
+                   sa.status, sa.source, sa.created_at
             FROM session_attendance AS sa
             JOIN students AS s ON s.id = sa.student_id
             WHERE sa.session_id = ?
             ORDER BY s.student_code
             """,
             (session_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def students_not_checked_in(
+    students: list[dict[str, object]], session_id: int
+) -> list[dict[str, object]]:
+    checked_in_ids = {
+        int(record["student_id"])
+        for record in list_session_attendance(session_id)
+    }
+    return [
+        student
+        for student in students
+        if int(student["id"]) not in checked_in_ids
+    ]
+
+
+def list_qr_attendance_for_date(attendance_date: date) -> list[dict[str, object]]:
+    with get_db_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT s.student_code, s.full_name, cs.course_name, cs.room,
+                   cs.start_time, cs.end_time, sa.created_at
+            FROM session_attendance AS sa
+            JOIN students AS s ON s.id = sa.student_id
+            JOIN class_sessions AS cs ON cs.id = sa.session_id
+            WHERE cs.session_date = ? AND sa.source = 'qr'
+            ORDER BY cs.start_time, cs.course_name, s.student_code
+            """,
+            (attendance_date.isoformat(),),
         ).fetchall()
     return [dict(row) for row in rows]
 
@@ -503,12 +564,9 @@ def render_schedule_form() -> None:
         st.info("Chưa có lịch học. Tạo lịch ở biểu mẫu phía trên.")
         return
 
-    base_url = os.environ.get("APP_BASE_URL", "http://localhost:8501").rstrip("/")
-    if "APP_BASE_URL" not in os.environ:
-        st.info(
-            "Để quét QR từ điện thoại/máy khác, đặt biến môi trường APP_BASE_URL "
-            "thành địa chỉ mạng có thể truy cập, ví dụ http://192.168.1.10:8501."
-        )
+    base_url = os.environ.get(
+        "APP_BASE_URL", "https://djvnje7zs3m5eyabzkdbt4.streamlit.app"
+    ).rstrip("/")
 
     for session in sessions:
         label = (
@@ -538,6 +596,9 @@ def render_schedule_form() -> None:
                                 "Họ tên": row["full_name"],
                                 "Trạng thái": (
                                     "Có mặt" if row["status"] == "present" else "Vắng"
+                                ),
+                                "Cách điểm danh": (
+                                    "Quét QR" if row["source"] == "qr" else "Thủ công"
                                 ),
                                 "Thời điểm": row["created_at"],
                             }
@@ -615,30 +676,33 @@ def render_qr_checkin(token: str) -> None:
         f"**Thời gian:** {session['session_date']} · "
         f"{session['start_time']}–{session['end_time']}"
     )
-    students = list_students()
-    if not students:
-        st.info("Chưa có sinh viên trong hệ thống.")
-        return
-
-    student_options = {
-        f"{student['student_code']} - {student['full_name']}": int(student["id"])
-        for student in students
-    }
+    st.caption("Nhập mã số sinh viên để xác nhận. Mỗi mã chỉ điểm danh một lần cho buổi học này.")
     with st.form("qr_checkin_form"):
-        selected_student = st.selectbox(
-            "Chọn tên sinh viên", options=list(student_options.keys())
+        student_code = st.text_input(
+            "Mã số sinh viên",
+            placeholder="Ví dụ: SV001",
+            max_chars=50,
         )
         submitted = st.form_submit_button("Xác nhận có mặt", type="primary")
 
     if submitted:
+        student = get_student_by_code(student_code)
+        if student is None:
+            st.error("Không tìm thấy sinh viên có mã số này.")
+            return
+
         try:
             record_session_attendance(
-                student_options[selected_student], int(session["id"]), "present"
+                int(student["id"]),
+                int(session["id"]),
+                "present",
+                source="qr",
             )
         except ValueError as error:
             st.error(str(error))
             return
-        st.success("Điểm danh thành công.")
+        st.success(f"Điểm danh thành công: {student['full_name']}.")
+        st.rerun()
 
 
 def render_student_list() -> None:
@@ -696,6 +760,36 @@ def render_student_list() -> None:
         st.rerun()
 
 
+@st.fragment(run_every="10s")
+def render_qr_attendance_list() -> None:
+    st.subheader("Sinh viên đã quét QR theo ngày")
+    st.caption("Danh sách tự cập nhật sau mỗi 10 giây.")
+    attendance_date = st.date_input(
+        "Ngày học cần xem", value=date.today(), key="qr_attendance_date"
+    )
+    records = list_qr_attendance_for_date(attendance_date)
+    st.metric("Lượt xác nhận qua QR", len(records))
+    if not records:
+        st.info("Chưa có sinh viên xác nhận điểm danh bằng QR trong ngày này.")
+        return
+
+    st.dataframe(
+        [
+            {
+                "Mã SV": row["student_code"],
+                "Họ tên": row["full_name"],
+                "Học phần": row["course_name"],
+                "Phòng": row["room"],
+                "Khung giờ": f"{row['start_time']}–{row['end_time']}",
+                "Thời điểm quét": row["created_at"],
+            }
+            for row in records
+        ],
+        hide_index=True,
+        width="stretch",
+    )
+
+
 def main() -> None:
     st.set_page_config(page_title="Quản lý sinh viên", page_icon="🎓", layout="wide")
     st.markdown(
@@ -750,8 +844,14 @@ def main() -> None:
         "Tổng buổi vắng", sum(int(student["absent_count"]) for student in students)
     )
 
-    add_tab, schedule_tab, attendance_tab, list_tab = st.tabs(
-        ["Thêm sinh viên", "Lịch học & QR", "Điểm danh", "Danh sách sinh viên"]
+    add_tab, schedule_tab, attendance_tab, qr_list_tab, list_tab = st.tabs(
+        [
+            "Thêm sinh viên",
+            "Lịch học & QR",
+            "Điểm danh",
+            "Quét QR theo ngày",
+            "Danh sách sinh viên",
+        ]
     )
     with add_tab:
         render_student_form()
@@ -759,6 +859,8 @@ def main() -> None:
         render_schedule_form()
     with attendance_tab:
         render_attendance_form(students)
+    with qr_list_tab:
+        render_qr_attendance_list()
     with list_tab:
         render_student_list()
 
