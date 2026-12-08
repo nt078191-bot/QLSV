@@ -669,13 +669,70 @@ def render_qr_checkin(token: str) -> None:
         st.error("Mã QR không hợp lệ hoặc lịch học không còn tồn tại.")
         return
 
-    st.title("Điểm danh buổi học")
-    st.write(f"**Học phần:** {session['course_name']}")
-    st.write(f"**Phòng:** {session['room']}")
-    st.write(
-        f"**Thời gian:** {session['session_date']} · "
-        f"{session['start_time']}–{session['end_time']}"
+    st.markdown(
+        """
+        <style>
+        .stApp {
+            background: linear-gradient(140deg, #dff7f2 0%, #eff6ff 52%, #e8edff 100%);
+        }
+        [data-testid="stMainBlockContainer"] {
+            max-width: 760px;
+            padding-top: 2rem;
+        }
+        [data-testid="stMainBlockContainer"] h1 {
+            color: #123b5d;
+            font-size: clamp(2rem, 5vw, 2.8rem);
+        }
+        [data-testid="stMainBlockContainer"] [data-testid="stForm"] {
+            margin-top: 1.5rem;
+            padding: 1.5rem;
+            border: 1px solid #cbdff0;
+            border-radius: 20px;
+            background: rgba(255, 255, 255, .94);
+            box-shadow: 0 16px 40px rgba(30, 64, 110, .12);
+        }
+        [data-testid="stMainBlockContainer"] [data-testid="stWidgetLabel"] p {
+            color: #183b56;
+            font-weight: 700;
+        }
+        [data-testid="stMainBlockContainer"] input {
+            min-height: 3rem;
+            border: 2px solid #b6cce3;
+            border-radius: 12px;
+            background: #fff;
+            color: #142b3d;
+            font-size: 1.1rem;
+        }
+        [data-testid="stMainBlockContainer"] input:focus {
+            border-color: #087e8b;
+            box-shadow: 0 0 0 3px rgba(8, 126, 139, .16);
+        }
+        [data-testid="stMainBlockContainer"] .stFormSubmitButton button {
+            min-height: 3rem;
+            border: 0;
+            border-radius: 12px;
+            background: #087e8b;
+            color: #fff;
+            font-size: 1.05rem;
+            font-weight: 700;
+        }
+        [data-testid="stMainBlockContainer"] .stFormSubmitButton button:hover {
+            background: #06636d;
+            color: #fff;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
     )
+    st.title("✅ Điểm danh buổi học")
+    with st.container(border=True):
+        st.markdown(f"### 📘 {session['course_name']}")
+        details_col, room_col = st.columns(2)
+        details_col.markdown(
+            f"**Ngày học**  \n{session['session_date']} · "
+            f"{session['start_time']}–{session['end_time']}"
+        )
+        room_col.markdown(f"**Phòng học**  \n{session['room']}")
     st.caption("Nhập mã số sinh viên để xác nhận. Mỗi mã chỉ điểm danh một lần cho buổi học này.")
     with st.form("qr_checkin_form"):
         student_code = st.text_input(
@@ -818,17 +875,17 @@ def main() -> None:
         """,
         unsafe_allow_html=True,
     )
-    st.title("🎓 Quản lý sinh viên")
-    st.caption(
-        "Quản lý hồ sơ, lịch học theo học phần/phòng và điểm danh bằng mã QR riêng "
-        "cho từng buổi. Mỗi sinh viên được ghi nhận tối đa 2 buổi vắng."
-    )
-
     init_db()
     session_token = st.query_params.get("session")
     if session_token:
         render_qr_checkin(str(session_token))
         return
+
+    st.title("🎓 Quản lý sinh viên")
+    st.caption(
+        "Quản lý hồ sơ, lịch học theo học phần/phòng và điểm danh bằng mã QR riêng "
+        "cho từng buổi. Mỗi sinh viên được ghi nhận tối đa 2 buổi vắng."
+    )
 
     students = list_students()
     total_students = len(students)
