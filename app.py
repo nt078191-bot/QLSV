@@ -6,6 +6,7 @@ import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import date, time
+from html import escape
 from io import BytesIO
 from pathlib import Path
 
@@ -683,6 +684,34 @@ def render_qr_checkin(token: str) -> None:
             color: #123b5d;
             font-size: clamp(2rem, 5vw, 2.8rem);
         }
+        .qr-course-name {
+            margin: 0 0 1rem;
+            color: #123b5d !important;
+            font-size: 1.35rem;
+            font-weight: 800;
+        }
+        .qr-session-detail {
+            min-height: 5rem;
+            padding: 1rem;
+            border: 1px solid #b8d7e8;
+            border-radius: 14px;
+            background: #f0f9ff;
+            color: #123b5d !important;
+        }
+        .qr-session-label {
+            display: block;
+            margin-bottom: .4rem;
+            color: #075985 !important;
+            font-size: .9rem;
+            font-weight: 800;
+        }
+        .qr-session-value {
+            display: block;
+            color: #102a43 !important;
+            font-size: 1.08rem;
+            font-weight: 700;
+            line-height: 1.5;
+        }
         [data-testid="stMainBlockContainer"] [data-testid="stForm"] {
             margin-top: 1.5rem;
             padding: 1.5rem;
@@ -726,13 +755,26 @@ def render_qr_checkin(token: str) -> None:
     )
     st.title("✅ Điểm danh buổi học")
     with st.container(border=True):
-        st.markdown(f"### 📘 {session['course_name']}")
+        st.markdown(
+            f'<div class="qr-course-name">📘 {escape(str(session["course_name"]))}</div>',
+            unsafe_allow_html=True,
+        )
         details_col, room_col = st.columns(2)
         details_col.markdown(
-            f"**Ngày học**  \n{session['session_date']} · "
-            f"{session['start_time']}–{session['end_time']}"
+            f'<div class="qr-session-detail">'
+            f'<span class="qr-session-label">Ngày học</span>'
+            f'<span class="qr-session-value">{escape(str(session["session_date"]))} · '
+            f'{escape(str(session["start_time"]))}–{escape(str(session["end_time"]))}'
+            "</span></div>",
+            unsafe_allow_html=True,
         )
-        room_col.markdown(f"**Phòng học**  \n{session['room']}")
+        room_col.markdown(
+            f'<div class="qr-session-detail">'
+            f'<span class="qr-session-label">Phòng học</span>'
+            f'<span class="qr-session-value">{escape(str(session["room"]))}'
+            "</span></div>",
+            unsafe_allow_html=True,
+        )
     st.caption("Nhập mã số sinh viên để xác nhận. Mỗi mã chỉ điểm danh một lần cho buổi học này.")
     with st.form("qr_checkin_form"):
         student_code = st.text_input(
